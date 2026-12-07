@@ -24,6 +24,7 @@ L-71WやL-72には使用しないでください。異なるReleaseのinitramfs�
 - manifest、profiles.json、各種buildinfo
 - ImageBuilder
 - SDK
+- 対応ソースアーカイブ
 - 配布ファイル全体のSHA-256
 
 ## Install and build
@@ -52,6 +53,34 @@ file *-squashfs-sysupgrade.bin
 ```sh
 minisign -Vm sha256sums -p minisign.pub
 ```
+
+## Clean rebuild verification
+
+公開用の`Dockerfile`と`build.sh`を使用し、新しいDockerボリュームでクリーンビルドを行いました。以下を確認しています。
+
+- ビルドが正常終了したこと
+- 対応ソースアーカイブを含む10ファイルのSHA-256が一致すること
+- initramfsがU-Boot legacy uImage / ARM / Linuxであること
+- sysupgradeがPOSIX tar archiveであること
+- `profiles.json`のソースコミット、`checkpoint,l-71`、カーネル6.18.64が一致すること
+- 対応ソースアーカイブが`zstd -t`による整合性検査と内容確認に合格したこと
+
+これらはビルド成果物の整合性検証です。このクリーンビルドを実機へ再導入して全機能を確認したことを意味するものではありません。
+
+## Corresponding source
+
+対応ソースとして、次のファイルを同じReleaseで配布します。
+
+`openwrt-l71-corresponding-source-2e24477.tar.zst`
+
+内容：
+
+- 固定コミットのOpenWrt本体ソース
+- 固定コミットの各feedsのソース
+- ビルド時に取得したパッケージの上流ソースアーカイブ（`dl/`）
+- ビルドスクリプト、Dockerfile、実効設定、各種buildinfo、ソース版の記録
+
+ビルド済みバイナリ、一時ファイル、Gitメタデータ、ビルド時に生成された`key-build*`などの署名用秘密鍵は含みません。正確なソース版は[SOURCE.md](SOURCE.md)も参照してください。
 
 ## Limitations
 
