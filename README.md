@@ -68,9 +68,12 @@ sha256sum -c sha256sums
 - シリアル設定は **115200 8N1、フロー制御なし**です。
 - RJ-45 `CONSOLE`にはCisco互換ロールオーバーケーブルを使用します。ストレートLANケーブルではありません。
 - Mini-USBコンソールも使用できます。
-- 前面の一部のポートLEDは上流DTSに未実装です。LEDが点灯しないことだけでリンク障害とは判断しないでください。
 
 ## 3. L-71への初回導入
+
+- 実機での導入記録は以下も参照
+
+- [Check Point L-71にOpenWrtを入れたメモ（インストール編） - Development Environment](<https://scrapbox.io/Development-Environment/Check_Point_L-71%E3%81%ABOpenWrt%E3%82%92%E5%85%A5%E3%82%8C%E3%81%9F%E3%83%A1%E3%83%A2(%E3%82%A4%E3%83%B3%E3%82%B9%E3%83%88%E3%83%BC%E3%83%AB%E7%B7%A8)>)
 
 ### 3-1. 作業前の注意
 
