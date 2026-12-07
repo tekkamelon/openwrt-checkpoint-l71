@@ -14,9 +14,9 @@
 ## 準備
 
 ```sh
-export WORK=/path/to/openwrt-checkpoint-l71
-export OWNER_REPO=owner/openwrt-checkpoint-l71
-export TAG=snapshot-2e24477
+export WORK="$HOME/Documents/github/openwrt-checkpoint-l71"
+export OWNER_REPO=tekkamelon/openwrt-checkpoint-l71
+export TAG=snapshot-2e24477-r2
 export VERIFY="$WORK/release-download-check"
 cd "$WORK"
 ```
@@ -26,7 +26,9 @@ cd "$WORK"
 - Git、GitHub CLI `gh`
 - GitHubへの認証済みの`gh auth login`
 - Dockerによる再ビルド環境
-- バイナリに署名する場合はminisign
+- 必須の配布者署名に使うminisign
+- `zstd`、`file`、OpenSSL
+- 回帰テスト用のPython 3
 
 ## 1. 公開範囲を確認する
 
@@ -45,6 +47,10 @@ SOURCE.md
 build.sh
 config.seed
 feeds.conf
+scripts/create-source-archive.sh
+scripts/verify-release.sh
+tests/test-build-key-guard.sh
+tests/test-release-scripts.sh
 ```
 
 `release/`にはGitHub Releasesへアップロードするバイナリを置き、`.gitignore`でGit管理から外します。ビルドログ、シリアルログ、実験用ネットワーク設定、その他の作業記録は含めません。
@@ -57,7 +63,11 @@ feeds.conf
 - `profiles.json`
 - `config.buildinfo`、`feeds.buildinfo`、`version.buildinfo`
 - ImageBuilderとSDK
+- 対応ソースアーカイブ
+- `apk-public-key.sha256`（公開鍵の識別情報のみ）
+- `verify-release.sh`
 - 上記すべてを対象にした`sha256sums`
+- `sha256sums.minisig`と`minisign.pub`
 
 ## 2. クリーンな環境で再ビルドする
 
@@ -86,7 +96,7 @@ docker run -d --name l71-build \
 docker exec -d l71-build /bin/sh /out/build.sh
 ```
 
-同名ボリュームが既にある場合は、別の未使用名へ変更します。以前のボリュームを削除する必要はありません。
+同名ボリュームが既にある場合は、別の未使用名へ変更します。以前のボリュームを削除する必要はありません。ただし、旧ビルドのapk署名鍵が公開された場合は、必ず新しい未使用ボリュームを使います。`build.sh`は漏洩が判明している公開鍵、不完全な鍵ペア、私有鍵と公開鍵の不一致を検出すると停止し、完了時に`images/apk-public-key.sha256`を生成します。
 
 ログを確認し、`=== build done`で終わること、エラーで停止していないことを確認します。
 
@@ -108,14 +118,15 @@ cp images/*.buildinfo release/
 cp images/*.bin release/
 cp images/*.manifest release/
 cp images/profiles.json release/
+cp images/apk-public-key.sha256 release/
 cp images/*.tar.zst release/
+cp scripts/verify-release.sh release/
 ```
 
-全assetのハッシュを新規作成し、独立して再検証します。
+対応ソースアーカイブは次の手順4で作成します。まず、ビルド直後のイメージを検証します。
 
 ```sh
-cd "$WORK/release"
-sha256sum ./*.buildinfo ./*.bin ./*.manifest ./profiles.json ./*.tar.zst > sha256sums
+cd "$WORK/images"
 sha256sum -c sha256sums
 file *-initramfs-kernel.bin
 file *-squashfs-sysupgrade.bin
@@ -147,6 +158,22 @@ file *-squashfs-sysupgrade.bin
 
 GitHubが自動生成する`Source code (zip)`には、このリポジトリのファイルだけが含まれます。OpenWrt本体、feeds、各パッケージのソースを含まないため、ファーム全体の対応ソース提供の代わりにはしません。
 
+対応ソースアーカイブは、手動の`tar`ではなく必ず検査ゲート付きスクリプトで作成します。ツリー直下の生成鍵、大小文字やバックアップsuffixを持つ鍵・ログを除外し、名前を変更したPEM秘密鍵は内容から検出します。上流ソースのネストしたテスト用鍵は除外対象外です。必須内容と秘密鍵の非混入を検査した一時ファイルだけを正式なasset名へ移し、不合格のアーカイブは残しません。
+
+```sh
+docker exec \
+  -e RELEASE_ID="$TAG" \
+  l71-build /bin/sh /out/scripts/create-source-archive.sh
+```
+
+次に、対応ソースを含む全assetのハッシュを作ります。対象にできる除外は`sha256sums`自身、`sha256sums.minisig`、`minisign.pub`だけです。
+
+```sh
+cd "$WORK/release"
+sha256sum ./*.buildinfo ./*.bin ./*.manifest ./profiles.json ./*.tar.zst ./apk-public-key.sha256 ./verify-release.sh > sha256sums
+sha256sum -c sha256sums
+```
+
 `RELEASE_NOTES.md`に対応ソースの取得先を追記します。**この手順が完了しない場合は、バイナリReleaseを公開しないでください。** リポジトリのビルド手順だけの公開と、バイナリの配布は分けて判断します。
 
 ## 5. 秘匿情報と公開対象を最終確認する
@@ -166,37 +193,38 @@ grep -RInI \
   . || true
 ```
 
-一致した内容を機械的に消すのではなく、公開に必要な値かを個別に確認します。READMEの`owner/openwrt-checkpoint-l71`などの例は、実際の公開先と公開者の表記へ置き換えます。
+一致した内容を機械的に消すのではなく、公開に必要な値かを個別に確認します。対応ソースアーカイブについては、手順4の`create-source-archive.sh`によるツリー直下の生成鍵・作業ログ検査も必須です。
 
 Releaseのファイル名を確認し、ログや作業用アーカイブが混入していないことを確認します。
 
-## 6. GitHubリポジトリとPRを作る
+## 6. 修正を`main`へ取り込み、タグを作る
 
-新規リポジトリとして公開する例です。実装作業は`develop`、公開の確定は`main`へのPRで行います。
+既存リポジトリでの更新手順です。実装と検証は`develop`で行い、確認後に`main`へ取り込みます。
 
 ```sh
 cd "$WORK"
-git init -b main
-git commit --allow-empty -m "chore: initialize repository"
-git switch -c develop
+git switch develop
+git pull --ff-only origin develop
+
+sh -n build.sh
+shellcheck -s sh build.sh scripts/*.sh tests/*.sh
+tests/test-build-key-guard.sh
+MINISIGN_TEST_BIN="$(command -v minisign)" tests/test-release-scripts.sh
+
 git add .
+git diff --cached --check
 git status --short
-git commit -m "feat: add L-71 build and release documentation"
+git commit -m "fix: exclude signing keys and verify release assets"
+git push origin develop
+```
 
-gh repo create "$OWNER_REPO" \
-  --public \
-  --description "Unofficial OpenWrt build for Check Point L-71"
+PRで確認するか、個人リポジトリの手元レビューではfast-forwardで取り込みます。
 
-git remote add origin "https://github.com/$OWNER_REPO.git"
-git push -u origin main develop
-gh repo edit "$OWNER_REPO" --default-branch main
-
-gh pr create \
-  --repo "$OWNER_REPO" \
-  --base main \
-  --head develop \
-  --title "Add L-71 build and release documentation" \
-  --body "Add the pinned Docker build, installation guide, source revisions, and publication checklist."
+```sh
+git switch main
+git pull --ff-only origin main
+git merge --ff-only develop
+git push origin main
 ```
 
 PRでは、少なくとも以下を確認してからマージします。
@@ -206,6 +234,7 @@ PRでは、少なくとも以下を確認してからマージします。
 - READMEの対象機種がL-71であり、L-71Wと混同していない
 - `SOURCE.md`のコミットが`profiles.json`と一致する
 - 対応ソースの提供先がRelease Notesから分かる
+- 生成鍵を除外するテストとasset収録漏れテストが通る
 
 マージ後、公開対象の`main`へタグを付けます。
 
@@ -213,30 +242,33 @@ PRでは、少なくとも以下を確認してからマージします。
 cd "$WORK"
 git switch main
 git pull --ff-only origin main
-git tag -a "$TAG" -m "Unofficial L-71 snapshot build"
+git tag -a "$TAG" -m "Unofficial L-71 snapshot build with rotated apk signing key"
 git push origin "$TAG"
 ```
 
 ## 7. チェックサムへ署名する
 
-minisignを使う例です。秘密鍵はリポジトリやReleaseへ含めません。
+minisignで署名します。秘密鍵はリポジトリやReleaseへ含めません。
 
 ```sh
-export MINISIGN_PUB=/path/to/minisign.pub
+export MINISIGN_PUB="$HOME/.minisign/minisign.pub"
 cd "$WORK/release"
 minisign -Sm sha256sums
 cp "$MINISIGN_PUB" minisign.pub
 minisign -Vm sha256sums -p minisign.pub
 sha256sum -c sha256sums
+cd "$WORK"
+scripts/verify-release.sh "$WORK/release"
 ```
 
-署名を省略する場合でも`sha256sums`は必須です。ただし、チェックサムだけでは配布者の認証にはならないため、署名を推奨します。
+`sha256sums`、`sha256sums.minisig`、`minisign.pub`はすべて必須です。`verify-release.sh`は署名のないassetセットを検査合格にしません。
 
 ## 8. Draft / Pre-releaseを作る
 
-対応ソースの取得先と実機検証結果を`RELEASE_NOTES.md`へ記入してから実行します。
+対応ソースの取得先と実機検証結果を`RELEASE_NOTES.md`へ記入してから実行します。**Immutable releasesはDraft作成前に有効化します。** WebではリポジトリのSettings → Releases → Enable release immutability、または管理者権限で以下を実行します。
 
 ```sh
+gh api -X PUT "repos/$OWNER_REPO/immutable-releases"
 cd "$WORK"
 gh release create "$TAG" \
   --repo "$OWNER_REPO" \
@@ -250,9 +282,7 @@ gh release upload "$TAG" \
   release/*
 ```
 
-対応ソースのアーカイブを同じReleaseで提供する場合は、**Draft作成前に**`release/`へ加え、手順3と同じ方法で`sha256sums`を再生成して署名します。既にassetをアップロードした後で差し替える場合は、`gh release upload --clobber`でDraftへ再アップロードし、手順9をやり直します。
-
-リポジトリ設定で**Immutable releases**を有効にします。Draftの間に全assetを添付し、公開後のタグ移動やasset差し替えを防ぎます。
+対応ソースのアーカイブを同じReleaseで提供する場合は、**Draft作成前に**`release/`へ加え、手順4で`sha256sums`を生成して署名します。既にassetをアップロードした後で差し替える場合は、`gh release upload --clobber`でDraftへ再アップロードし、手順9をやり直します。
 
 ## 9. Draftのassetを検証する
 
@@ -264,9 +294,8 @@ gh release view "$TAG" \
 
 mkdir "$VERIFY"
 gh release download "$TAG" --repo "$OWNER_REPO" --dir "$VERIFY"
-cd "$VERIFY"
-minisign -Vm sha256sums -p minisign.pub
-sha256sum -c sha256sums
+cd "$WORK"
+scripts/verify-release.sh "$VERIFY"
 ```
 
 以下を満たさない場合は公開せず、Draftを修正します。
@@ -274,6 +303,8 @@ sha256sum -c sha256sums
 - 必要なassetがすべて存在する
 - 余計なログや作業ファイルが存在しない
 - 署名とハッシュが通る
+- ダウンロードした全assetが`sha256sums`へ収録され、未収録のファイルがない
+- 対応ソースアーカイブに生成鍵や作業ログが含まれない
 - initramfsとsysupgradeが同じソース版である
 - 対応ソースを実際にダウンロードできる
 
@@ -295,6 +326,6 @@ gh release verify-asset "$TAG" \
   --repo "$OWNER_REPO"
 ```
 
-`gh release verify`はImmutable releaseであること、`verify-asset`はローカルファイルがRelease assetと一致することの確認です。最後に、公開ページの案内どおりに初回導入ファイルを取得できることを確認します。
+`gh release verify`と`verify-asset`は、Immutable releaseとこれらのコマンドを実装した`gh 2.83.0`以降でのみ使用します。`unknown command "verify"`と表示される古い`gh`では、公開URLから`sha256sums`・署名・公開鍵を取得し、`scripts/verify-release.sh`で検証してください。Immutable releasesを有効にしていない場合も、attestationではなくminisignとSHA-256で確認します。最後に、公開ページの案内どおりに初回導入ファイルを取得できることを確認します。
 
 上流PRがマージされ公式targetが提供された後は、公式イメージへの移行手順をREADMEに記載し、この非公式Releaseを新規利用の既定から外します。
