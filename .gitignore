@@ -1,0 +1,10 @@
+# Build outputs and local logs must not be committed.
+/build.log
+/config.full
+/images/
+/release*/
+/l71-serial.log
+
+# Editor and operating-system noise.
+*~
+.DS_Store

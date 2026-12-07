@@ -1,0 +1,19 @@
+# Minimal configuration seed for Check Point L-71 (alpine/al21200).
+# Source: openwrt/openwrt PR #24057, preserved at the commit in build.sh.
+
+CONFIG_TARGET_alpine=y
+CONFIG_TARGET_alpine_al21200=y
+CONFIG_TARGET_alpine_al21200_DEVICE_checkpoint_l-71=y
+
+# initramfs is used for the first YMODEM boot; squashfs is written to NAND.
+CONFIG_TARGET_ROOTFS_INITRAMFS=y
+CONFIG_TARGET_ROOTFS_SQUASHFS=y
+
+# Include the web interface because the unmerged target has no official
+# target-specific package feed.
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-ssl=y
+
+# Also produce tools for later package and image customization.
+CONFIG_SDK=y
+CONFIG_IB=y
