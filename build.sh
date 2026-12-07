@@ -7,6 +7,49 @@ SHA=${SHA:-2e24477a80ae9781f0137de0ff6a5dece9d50ce6}
 REPO=${REPO:-https://github.com/sanderpqr/openwrt.git}
 BRANCH=${BRANCH:-checkpoint-l71}
 JOBS=${JOBS:-4}
+COMPROMISED_APK_PUBLIC_SHA256=14cf709ada9d0a4b7ee4850e35a76491e13ca3e70293144cf7b7d4bed32dca74
+
+check_apk_key() {
+    if [ -f private-key.pem ] || [ -f public-key.pem ]; then
+        if [ ! -f private-key.pem ] || [ ! -f public-key.pem ]; then
+            echo "ERROR: incomplete apk signing key pair; use a clean source volume." >&2
+            exit 1
+        fi
+        apk_public_line=$(sha256sum public-key.pem) || {
+            echo "ERROR: failed to hash public-key.pem." >&2
+            exit 1
+        }
+        apk_public_hash=${apk_public_line%% *}
+        if [ "$apk_public_hash" = "$COMPROMISED_APK_PUBLIC_SHA256" ]; then
+            echo "ERROR: compromised apk signing key detected; use a clean source volume." >&2
+            exit 1
+        fi
+
+        # Derive the public identity from the private key and require a match.
+        apk_tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/l71-apk-public.XXXXXX")
+        if ! openssl pkey -in private-key.pem -pubout \
+            -out "$apk_tmp_dir/public-key.pem" 2>/dev/null
+        then
+            rm -f "$apk_tmp_dir/public-key.pem"
+            rmdir "$apk_tmp_dir" 2>/dev/null || true
+            echo "ERROR: failed to parse private-key.pem." >&2
+            exit 1
+        fi
+        apk_derived_line=$(sha256sum "$apk_tmp_dir/public-key.pem") || {
+            rm -f "$apk_tmp_dir/public-key.pem"
+            rmdir "$apk_tmp_dir" 2>/dev/null || true
+            echo "ERROR: failed to hash the derived public key." >&2
+            exit 1
+        }
+        apk_derived_hash=${apk_derived_line%% *}
+        rm -f "$apk_tmp_dir/public-key.pem"
+        rmdir "$apk_tmp_dir"
+        if [ "$apk_derived_hash" != "$apk_public_hash" ]; then
+            echo "ERROR: apk private/public key pair mismatch; use a clean source volume." >&2
+            exit 1
+        fi
+    fi
+}
 
 cd /home/builder/openwrt
 
@@ -22,6 +65,9 @@ if [ -e "$OUT/images" ]; then
     echo "ERROR: $OUT/images already exists; move it aside before building." >&2
     exit 1
 fi
+
+# Refuse to reuse the disclosed signing key before starting a long build.
+check_apk_key
 
 # Fetch the branch, then check out the recorded commit. If the branch has
 # moved and the commit is no longer reachable, use a preserved source mirror.
@@ -94,6 +140,12 @@ cp -R "$BIN/." "$OUT/images/"
 
 test -f "$OUT/images/profiles.json"
 grep -F "\"git_commit\":\"$SHA\"" "$OUT/images/profiles.json" >/dev/null
+
+# Record only the public key fingerprint and reject the disclosed key pair.
+test -f private-key.pem
+test -f public-key.pem
+check_apk_key
+sha256sum public-key.pem > "$OUT/images/apk-public-key.sha256"
 
 echo "--- images/ ---"
 ls -lh "$OUT/images/"

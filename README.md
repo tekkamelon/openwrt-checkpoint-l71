@@ -5,6 +5,9 @@ Check Point **L-71**（無線なし、Annapurna Labs Alpine AL-21200）向けの
 > [!WARNING]
 > このプロジェクトはOpenWrtプロジェクトおよびCheck Pointによる公式配布物ではありません。NANDとU-Boot環境を変更するため、最悪の場合は機器が起動しなくなります。シリアルコンソールと復旧手段を用意し、バックアップを取ってから作業してください。
 
+> [!CAUTION]
+> 旧Release `snapshot-2e24477`の対応ソースアーカイブには、apk署名用秘密鍵が混入していました。当該assetは削除済みです。`snapshot-2e24477-r2`では署名鍵を作り直しています。旧イメージの利用者はr2以降への更新を推奨します。更新までは、出所不明の`.apk`パッケージをインストールしないでください。
+
 ## 対象とソース
 
 | 項目 | 値 |
@@ -23,24 +26,19 @@ L-71W用のイメージと、L-71用のイメージは別物です。機種が�
 
 ## 1. ダウンロードと検証
 
-以下は公開後にGitHub Releasesから取得する例です。`OWNER_REPO`は実際の公開先に置き換えてください。
+GitHub Releasesから取得します。検証には`minisign`、`zstd`、`file`が必要です。
 
 ```sh
-export OWNER_REPO=owner/openwrt-checkpoint-l71
-export TAG=snapshot-2e24477
+export OWNER_REPO=tekkamelon/openwrt-checkpoint-l71
+export TAG=snapshot-2e24477-r2
 export WORK="$HOME/l71-openwrt"
 mkdir -p "$WORK"
 gh release download "$TAG" --repo "$OWNER_REPO" --dir "$WORK/release"
 cd "$WORK/release"
-sha256sum -c sha256sums
+sh verify-release.sh
 ```
 
-署名ファイル`sha256sums.minisig`と公開鍵`minisign.pub`が配布されている場合は、ハッシュ検証の前に署名も確認します。
-
-```sh
-minisign -Vm sha256sums -p minisign.pub
-sha256sum -c sha256sums
-```
+`verify-release.sh`は、minisign署名、SHA-256、asset収録漏れ、イメージ形式、対応ソースアーカイブへの生成鍵混入を一括で検査します。
 
 ### 配布ファイル
 
@@ -53,7 +51,10 @@ sha256sum -c sha256sums
 | `config.buildinfo` / `feeds.buildinfo` / `version.buildinfo` | ビルド設定とソース版の記録 |
 | `openwrt-imagebuilder-*.tar.zst` | パッケージ構成を変えたイメージを短時間で生成するツール |
 | `openwrt-sdk-*.tar.zst` | 追加パッケージをビルドするツール |
-| `sha256sums` | 上記ファイルのSHA-256 |
+| `openwrt-l71-corresponding-source-*.tar.zst` | OpenWrt本体、feeds、パッケージソース、ビルド設定を含む対応ソース |
+| `apk-public-key.sha256` | 新しいapk署名用公開鍵のフィンガープリント（秘密鍵ではありません） |
+| `verify-release.sh` | 署名、ハッシュ、asset収録漏れ、秘密鍵混入を検査するスクリプト |
+| `sha256sums` / `sha256sums.minisig` / `minisign.pub` | 配布ファイルのSHA-256、署名、検証用公開鍵 |
 
 初回導入には、**同じReleaseのinitramfsとsysupgradeの両方**が必要です。異なるReleaseのファイルを混ぜないでください。
 
@@ -94,6 +95,7 @@ sudo usermod -aG dialout "$USER"
 グループ変更は再ログイン後に有効になります。現在のセッションだけで有効にする場合は`newgrp dialout`を実行します。
 
 ```sh
+export WORK="${WORK:-$HOME/l71-openwrt}"
 export DEV=/dev/ttyUSB0
 export LOG="$WORK/l71-serial.log"
 cp "$WORK/release/openwrt-alpine-al21200-checkpoint_l-71-initramfs-kernel.bin" /tmp/initramfs.bin
@@ -216,6 +218,8 @@ tail -40 "$WORK/build.log"
 ```
 
 完了すると`images/`が生成されます。既存の`images/`を上書きしない設計のため、再ビルド前には以前のディレクトリを別名へ移動してください。
+
+旧ビルド環境でapk署名鍵が公開された場合は、既存のソースボリュームを再利用しないでください。新しい未使用ボリュームを指定します。`build.sh`は、漏洩した公開鍵と一致する鍵ペア、不完全な鍵ペア、私有鍵から導出した公開鍵と一致しない鍵ペアを検出した場合にビルドを停止します。ビルド完了後の`images/apk-public-key.sha256`には、新しい公開鍵のフィンガープリントだけを記録します。
 
 ```sh
 cd "$WORK/images"
